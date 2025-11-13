@@ -1,103 +1,87 @@
 import pandas as pd
-from sklearn.model_selection import train_test_split
+import numpy as np
+import joblib  # PIP INSTALL JOBLIB daca nu il ai
 from collections import defaultdict
-from math import log
-import pickle  # Importăm pickle pentru salvarea modelului ȘI a datelor
+from sklearn.model_selection import train_test_split
+import sys
+import time
 
-# --- Pasul 3.1: Încărcarea Datelor și Împărțirea Stratificată ---
 
-try:
-    df = pd.read_pickle('cv_uri_procesate.pkl')
-except FileNotFoundError:
-    print("EROARE: Fișierul 'cv_uri_procesate.pkl' nu a fost găsit.")
-    print("Asigură-te că ai rulat Faza 2 mai întâi.")
-    exit()
+MIN_WORD_COUNT = 2
+ALPHA_SMOOTHING = 0.5
+INPUT_FILE = 'cv_uri_procesate.pkl'
+MODEL_FILE = 'model_bayes_optimizat.pkl'
+TEST_DATA_FILE = 'set_test.joblib'
 
-print(f"Am încărcat {df.shape[0]} CV-uri procesate.")
+class MultinomialBayesCustom:
+    def __init__(self, alpha=1.0):
+        self.alpha = alpha
+        self.class_log_prior = {}    
+        self.feature_log_prob = {}  
+        self.classes = []
+        self.vocab = set()
+        self.vocab_size = 0
 
-# Împărțim datele
-X_train, X_test, y_train, y_test = train_test_split(
-    df['Tokens'], 
-    df['Category'], 
-    test_size=0.2, 
-    random_state=42,       
-    stratify=df['Category']  
-)
+    def fit(self, X, y, min_count=1):
+        count_total_docs = len(y)
+        self.classes = np.unique(y)
+        global_word_counts = defaultdict(int)
+        
+        for tokens in X:
+            for token in tokens:
+                global_word_counts[token] += 1
+        
+        initial_vocab_len = len(global_word_counts)
+        self.vocab = {word for word, count in global_word_counts.items() if count >= min_count}
+        self.vocab_size = len(self.vocab)
+    
+        class_word_counts = defaultdict(lambda: defaultdict(int))
+        total_words_in_class = defaultdict(int)
+        class_doc_counts = defaultdict(int)
 
-print(f"Dimensiune set antrenament: {len(X_train)} CV-uri")
-print(f"Dimensiune set test: {len(X_test)} CV-uri")
+        for tokens, category in zip(X, y):
+            class_doc_counts[category] += 1
+            for token in tokens:
+                if token in self.vocab: 
+                    class_word_counts[category][token] += 1
+                    total_words_in_class[category] += 1
 
-# --- NOU: Pasul 3.1.b: Salvarea Setului de Test ---
-print("\n--- Salvarea setului de test pe disc ---")
-try:
-    with open('set_test.pkl', 'wb') as f:
-        # Salvăm X_test și y_test ca un tuplu
-        pickle.dump((X_test, y_test), f)
-    print("Set de test salvat cu succes în 'set_test.pkl'.")
-except Exception as e:
-    print(f"Eroare la salvarea setului de test: {e}")
-
-# --- Pasul 3.2: Funcția de Antrenare Naive Bayes ---
-# (Rămâne neschimbată)
-def antreneaza_model(X_train, y_train):
-    print("\nÎncepe antrenarea modelului...")
-    numar_cv_uri_train = len(X_train)
-    numar_cv_uri_per_categorie = defaultdict(int)
-    cuvinte_per_categorie = defaultdict(lambda: defaultdict(int))
-    total_cuvinte_per_categorie = defaultdict(int)
-    vocabular = set() 
-
-    for tokens_cv, categorie in zip(X_train, y_train):
-        numar_cv_uri_per_categorie[categorie] += 1
-        for cuvant in tokens_cv:
-            cuvinte_per_categorie[categorie][cuvant] += 1
-            total_cuvinte_per_categorie[categorie] += 1
-            vocabular.add(cuvant)
-
-    print("Numărarea cuvintelor a fost finalizată.")
-    V = len(vocabular)
-    alpha = 1
-    print(f"Dimensiunea vocabularului (V): {V} cuvinte unice")
-
-    log_prioare = {}
-    log_conditionale = defaultdict(lambda: defaultdict(float))
-    categorii = numar_cv_uri_per_categorie.keys()
-
-    for categorie in categorii:
-        log_prioare[categorie] = log(numar_cv_uri_per_categorie[categorie] / numar_cv_uri_train)
-        numitor_laplace = total_cuvinte_per_categorie[categorie] + (alpha * V)
-        for cuvant in vocabular:
-            numarator_laplace = cuvinte_per_categorie[categorie][cuvant] + alpha
-            log_conditionale[categorie][cuvant] = log(numarator_laplace / numitor_laplace)
+        for c in self.classes:
+            self.class_log_prior[c] = np.log(class_doc_counts[c] / count_total_docs)
             
-    print("Antrenare finalizată.")
-    return log_prioare, log_conditionale, vocabular
+            self.feature_log_prob[c] = {}
+            denominator = total_words_in_class[c] + (self.alpha * self.vocab_size)
+            log_denominator = np.log(denominator)
+            
+            current_counts = class_word_counts[c]
+            for word in self.vocab:
+                count = current_counts.get(word, 0)
+                self.feature_log_prob[c][word] = np.log(count + self.alpha) - log_denominator
 
-# --- Pasul 3.3: Rularea Antrenării ---
-model = antreneaza_model(X_train, y_train)
-log_prioare, log_conditionale, vocabular = model
-print("Verificări probabilități OK.") # Afișajele detaliate au fost scoase pt claritate
+def main():
 
-# --- Pasul 3.4: Salvarea Modelului Antrenat (Varianta Corectată) ---
-print("\n--- Salvarea modelului pe disc ---")
+    try:
+        df = pd.read_pickle(INPUT_FILE)
+    except FileNotFoundError:
+        print("EROARE: Nu găsesc fișierul de date. Rulează preprocesarea!")
+        sys.exit(1)
 
-# Convertim defaultdict la dict normal pentru salvare
-log_conditionale_de_salvat = {}
-for categorie, cuvinte_dict in log_conditionale.items():
-    log_conditionale_de_salvat[categorie] = dict(cuvinte_dict) 
+    X = df['Tokens'].values
+    y = df['Category'].values
 
-model_data = {
-    'log_prioare': log_prioare,
-    'log_conditionale': log_conditionale_de_salvat,
-    'vocabular': vocabular,
-    'categorii': list(log_prioare.keys())
-}
 
-try:
-    with open('model_naive_bayes.pkl', 'wb') as f:
-        pickle.dump(model_data, f)
-    print("Model salvat cu succes în 'model_naive_bayes.pkl'")
-except Exception as e:
-    print(f"Eroare la salvarea modelului: {e}")
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42, stratify=y
+    )
 
-print("\nFaza 3 (Antrenare și Salvare) este completă.")
+
+    joblib.dump((X_test, y_test), TEST_DATA_FILE)
+
+    model = MultinomialBayesCustom(alpha=ALPHA_SMOOTHING)
+    
+    # AICI ESTE CHEIA: min_count=5 elimină zgomotul care ți-a crăpat codul anterior
+    model.fit(X_train, y_train, min_count=MIN_WORD_COUNT)
+
+    joblib.dump(model, MODEL_FILE, compress=3)
+if __name__ == "__main__":
+    main()

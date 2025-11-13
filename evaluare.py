@@ -1,84 +1,93 @@
-import pickle
-from math import log
-from collections import defaultdict
+import joblib
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+import sys
 
-# --- Pasul 5.1: Încărcarea Modelului și a Setului de Test ---
-print("--- Faza 5: Evaluarea Modelului ---")
-print("Se încarcă modelul 'model_naive_bayes.pkl'...")
+MODEL_FILE = 'model_bayes_optimizat.pkl'
+TEST_DATA_FILE = 'set_test.joblib'
 
-try:
-    with open('model_naive_bayes.pkl', 'rb') as f:
-        model_data = pickle.load(f)
-    print("Model încărcat cu succes.")
-    
-    with open('set_test.pkl', 'rb') as f:
-        # Încărcăm tuplul (X_test, y_test)
-        X_test, y_test = pickle.load(f)
-    print(f"Set de test încărcat cu succes: {len(X_test)} CV-uri.")
-    
-except FileNotFoundError as e:
-    print(f"\nEROARE: Fișierul '{e.filename}' nu a fost găsit.")
-    print("Asigură-te că ai rulat mai întâi scriptul 'antrenare.py'!")
-    exit()
+class MultinomialBayesCustom:
+    def __init__(self, alpha=1.0):
+        self.alpha = alpha
+        self.class_log_prior = {}
+        self.feature_log_prob = {}
+        self.classes = []
+        self.vocab = set()
+        self.vocab_size = 0
 
-# Extragem componentele modelului
-log_prioare = model_data['log_prioare']
-log_conditionale = model_data['log_conditionale']
-vocabular = model_data['vocabular']
-categorii = model_data['categorii']
+    def fit(self, X, y, min_count=1):
+        pass
 
-# --- Pasul 5.2: Funcție de Predicție (Top 1) ---
-def prezice_top_1(tokens_cv, log_prioare, log_conditionale, vocabular, categorii):
-    scoruri = {}
-    
-    for categorie in categorii:
-        scor = log_prioare[categorie]
+def main():
+    try:
+        model = joblib.load(MODEL_FILE)
+        X_test, y_test = joblib.load(TEST_DATA_FILE)
         
-        for cuvant in tokens_cv:
-            if cuvant in vocabular:
-                # Folosim .get() pentru a accesa dict-ul normal
-                # Punem 0 ca default, deși nu ar trebui să fie cazul
-                scor += log_conditionale[categorie].get(cuvant, 0)
+    except FileNotFoundError:
+        print("❌ EROARE: Nu găsesc fișierele. Asigură-te că ești în folderul corect.")
+        sys.exit(1)
+    except AttributeError as e:
+        print(f"❌ EROARE CRITICĂ: {e}")
+        print("Soluție: Asigură-te că definiția clasei MultinomialBayesCustom este în acest fișier.")
+        sys.exit(1)
+
+    if isinstance(model, dict):
+        log_prioare = model['log_prioare']
+        log_conditionale = model['log_conditionale']
+        vocabular = model['vocabular']
+        categorii = model['categorii']
+    else:
+        log_prioare = model.class_log_prior
+        log_conditionale = model.feature_log_prob
+        vocabular = model.vocab
+        categorii = model.classes
+
+
+    def predict_single(tokens):
+        scores = {}
+        for cat in categorii:
+            current_score = log_prioare[cat]
+            relevant_tokens = [t for t in tokens if t in vocabular]
+            
+            for token in relevant_tokens:
+                if token in log_conditionale[cat]:
+                    current_score += log_conditionale[cat][token]
+            scores[cat] = current_score
         
-        scoruri[categorie] = scor
-        
-    predictie = max(scoruri.items(), key=lambda item: item[1])
-    return predictie[0] 
+        return max(scores, key=scores.get)
 
-# --- Pasul 5.3: Evaluarea ---
-print("Începe evaluarea pe setul de test...")
 
-predictii_corecte = 0
-total_predictii = len(X_test)
-matrice_confuzie = defaultdict(lambda: defaultdict(int))
+    try:
+        y_pred = [predict_single(tokens) for tokens in X_test]
+    except Exception as e:
+        print(f"Eroare la predicție: {e}")
+        sys.exit(1)
 
-# Iterăm prin setul de test (CV-uri și etichetele lor reale)
-for tokens_cv, categorie_reala in zip(X_test, y_test):
+
+    print("RAPORT DE CLASIFICARE")
+    print(classification_report(y_test, y_pred, zero_division=0))
+
+    acc = accuracy_score(y_test, y_pred)
+    print(f"ACURATEȚE GLOBALĂ: {acc*100:.2f}%")
+
+
+    cm = confusion_matrix(y_test, y_pred, labels=categorii)
     
-    predictie = prezice_top_1(tokens_cv, log_prioare, log_conditionale, vocabular, categorii)
+    plt.figure(figsize=(12, 10))
+    sns.heatmap(cm, annot=True, fmt='d', cmap='viridis',
+                xticklabels=categorii, yticklabels=categorii)
+    plt.title(f'Matrice Confuzie (Acc: {acc*100:.1f}%)')
+    plt.ylabel('Categorie Reală')
+    plt.xlabel('Categorie Predisă')
+    plt.xticks(rotation=45, ha='right')
+    plt.tight_layout()
     
-    matrice_confuzie[categorie_reala][predictie] += 1
-    
-    if predictie == categorie_reala:
-        predictii_corecte += 1
+    img_file = 'rezultat_matrice_confuzie.png'
+    plt.savefig(img_file)
+    print(f"✅ Grafic salvat ca '{img_file}'.")
 
-# --- Pasul 5.4: Afișarea Rezultatelor ---
-acuratete = (predictii_corecte / total_predictii) * 100
-
-print("\n--- REZULTATE EVALUARE ---")
-print(f"Total CV-uri testate: {total_predictii}")
-print(f"Predicții corecte:   {predictii_corecte}")
-print(f"Acuratețea modelului: {acuratete:.2f}%")
-
-print("\n--- Exemplu Matrice de Confuzie (Unde a greșit modelul?) ---")
-print("Cazuri 'INFORMATION-TECHNOLOGY' (Real):")
-for predictie, count in matrice_confuzie['INFORMATION-TECHNOLOGY'].items():
-    print(f"  - Prezise ca '{predictie}': {count} ori")
-
-print("\nCazuri 'SALES' (Real):")
-for predictie, count in matrice_confuzie['SALES'].items():
-    print(f"  - Prezise ca '{predictie}': {count} ori")
-
-print("\nCazuri 'HR' (Real):")
-for predictie, count in matrice_confuzie['HR'].items():
-    print(f"  - Prezise ca '{predictie}': {count} ori")
+if __name__ == "__main__":
+    main()
