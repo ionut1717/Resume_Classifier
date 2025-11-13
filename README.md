@@ -62,14 +62,22 @@ Unde $|V|$ este dimensiunea vocabularului unic după pruning.
 
 ### 1. Cerințe
 ```bash
-**pip install pandas numpy nltk joblib scikit-learn seaborn matplotlib tqdm**
+pip install pandas numpy nltk joblib scikit-learn seaborn matplotlib tqdm
 ```
 ### 2. Rulare Pipeline
 Curățare date: Generează cv_uri_procesate.pkl.
-**python curatare_date.py**
+```bash
+python curatare_date.py
+```
 Antrenare Model: Generează model_bayes_optimizat.pkl și setul de test.
-**python antrenare.py**
+```bash
+python antrenare.py
+```
 Evaluare Metrică: Afișează raportul detaliat și generează graficele.
-**python evaluare.py**
+```bash
+python evaluare.py
+```
 (Opțional) Stress Test: Rulează benchmark-ul de 100 de iterații.
-**python benchmark.py**
+```bash
+python benchmark.py
+```
