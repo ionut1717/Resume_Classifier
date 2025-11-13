@@ -61,7 +61,9 @@ Unde $|V|$ este dimensiunea vocabularului unic după pruning.
 ## 🛠️ Instalare și Utilizare
 
 ### 1. Cerințe
+```bash
 **pip install pandas numpy nltk joblib scikit-learn seaborn matplotlib tqdm**
+```
 ### 2. Rulare Pipeline
 Curățare date: Generează cv_uri_procesate.pkl.
 **python curatare_date.py**
